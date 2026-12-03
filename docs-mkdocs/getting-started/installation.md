@@ -20,6 +20,10 @@ source .venv/bin/activate
 uv sync --group test
 ```
 
+### Intel macOS
+
+On Intel Macs (`x86_64`), `uv sync --group test` can fail when the selected `jaxlib` release provides [macOS wheels only for Apple Silicon](https://docs.jax.dev/en/latest/installation.html#cpu). Run the setup commands above in an x86_64 Linux environment such as an Ubuntu virtual machine.
+
 ### Dependency groups and extras
 
 - `--group test`: test and notebook tooling (`pytest`, `pytest-xdist`, `nbval`, `jupyter`, `ipykernel`) plus common visualization deps (`mediapy`, `pygraphviz`) and model-fitting dependency (`pybefit`).
