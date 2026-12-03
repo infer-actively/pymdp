@@ -144,6 +144,8 @@ source .venv/bin/activate
 uv sync --group test
 ```
 
+On Intel Macs (`x86_64`), `uv sync --group test` can select a `jaxlib` release that provides macOS wheels only for Apple Silicon. Run the contributor setup in an x86_64 Linux environment. See the [installation guide](docs-mkdocs/getting-started/installation.md#intel-macos) for details.
+
 Recommended contributor hooks:
 
 ```bash
