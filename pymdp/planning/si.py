@@ -1016,8 +1016,11 @@ def optimized_tree_search(
         tree, neg_efe_recursive = lax.scan(backward, tree, tree.children_indices[idx])
 
         # calculate new q_pi and recursive neg_efe
-        q_pi = nn.softmax(neg_efe_recursive * gamma, axis=0)
-        neg_efe_recursive = jnp.dot(q_pi, neg_efe_recursive)
+        # Real policies can be pruned. Exclude only capacity beyond the policy list.
+        policy_scores = neg_efe_recursive[:agent.policies.num_policies]
+        policy_probs = nn.softmax(policy_scores * gamma, axis=0)
+        q_pi = jnp.pad(policy_probs, (0, neg_efe_recursive.size - policy_probs.size))
+        neg_efe_recursive = jnp.dot(policy_probs, policy_scores)
 
         # update neg_efe for this observation node
         # jax.debug.print(
