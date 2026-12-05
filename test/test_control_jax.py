@@ -291,6 +291,50 @@ class TestControlJax(unittest.TestCase):
                 use_inductive=False,
             )
 
+    def test_deterministic_action_ties_use_independent_keys(self):
+        policies = ctl_jax.construct_policies([2, 2])
+        num_controls = [2, 2]
+        posterior = jnp.full(4, 0.25)
+        keys = jr.split(jr.PRNGKey(0), 64)
+
+        @jax.jit
+        def sample(keys):
+            return jax.vmap(
+                lambda key: ctl_jax.sample_action(
+                    policies, num_controls, posterior, rng_key=key
+                )
+            )(keys)
+
+        without_key = ctl_jax.sample_action(policies, num_controls, posterior)
+        np.testing.assert_array_equal(without_key, [0, 0])
+        actions = sample(keys)
+        np.testing.assert_array_equal(actions, sample(keys))
+        self.assertEqual({tuple(action) for action in np.asarray(actions)}, {
+            (0, 0), (0, 1), (1, 0), (1, 1)
+        })
+
+        unique = jnp.array([0.1, 0.7, 0.1, 0.1])
+        np.testing.assert_array_equal(
+            ctl_jax.sample_action(policies, num_controls, unique, rng_key=keys[0]),
+            [0, 1],
+        )
+
+    def test_deterministic_policy_ties_use_the_supplied_key(self):
+        policies = ctl_jax.construct_policies([100])
+        posterior = jnp.full(100, 0.94 / 97)
+        posterior = posterior.at[:3].set(jnp.array([0.02, 0.02 - 4e-9, 0.02 - 2e-8]))
+        keys = jr.split(jr.PRNGKey(1), 64)
+
+        np.testing.assert_array_equal(ctl_jax.sample_policy(policies, posterior), [0])
+        actions = jax.vmap(
+            lambda key: ctl_jax.sample_policy(policies, posterior, rng_key=key)
+        )(keys)
+        self.assertEqual(set(np.asarray(actions).ravel()), {0, 1})
+        np.testing.assert_array_equal(
+            ctl_jax.sample_policy(policies, posterior.at[10].set(0.1), rng_key=keys[0]),
+            [10],
+        )
+
     def test_stochastic_sample_action_draws_factors_independently(self):
         """Identical factor marginals must not be locked to the same action.
 
