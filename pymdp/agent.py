@@ -971,8 +971,10 @@ class Agent(Module):
             Posterior over policies for each batch element (usually from
             `infer_policies`).
         rng_key: Array or sequence of keys, optional
-            Required for stochastic action selection. For batched agents, pass a
-            key array with one key per batch element.
+            Required for stochastic action selection. In deterministic mode,
+            a key selects uniformly among probabilities within 1e-8 of the
+            maximum. Without a key, the first maximum is selected. Pass a key
+            array with one key per batch element.
 
         Returns
         ----------
