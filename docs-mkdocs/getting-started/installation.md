@@ -160,3 +160,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install inferactively-pymdp
 ```
+
+For model fitting, install the `pybefit` Git source alongside the extra. The PyPI release of `pybefit` lacks the inference API used by pymdp.
+
+```bash
+pip install "inferactively-pymdp[modelfit]" "pybefit @ git+https://github.com/dimarkov/pybefit.git"
+```
