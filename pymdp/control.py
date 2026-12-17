@@ -307,9 +307,9 @@ def update_posterior_policies(
     B: list[Array]
         Transition tensors.
     C: list[Array]
-        Prior preferences over observations.
+        Relative log-preference scores over observations.
     E: Array
-        Prior over policies.
+        Prior probabilities over policies.
     pA: list[Array] | None
         Optional posterior Dirichlet parameters for `A`. When
         `use_param_info_gain=True`, provide `pA`, `pB`, or both.
@@ -506,8 +506,9 @@ def compute_expected_utility(qo: list[Array], C: list[Array], t: int = 0) -> Arr
     qo: list[Array]
         Predicted observations for each modality.
     C: list[Array]
-        Prior preferences per modality. Each modality can be static `(num_obs,)`
-        or time-indexed `(policy_len, num_obs)`.
+        Relative log-preference scores per modality. Scores can be negative,
+        zero, or positive. Each modality can use a static vector `(num_obs,)`
+        or time-indexed scores `(policy_len, num_obs)`.
     t: int, default=0
         Planning timestep used when `C[m]` is time-indexed.
 
@@ -515,6 +516,12 @@ def compute_expected_utility(qo: list[Array], C: list[Array], t: int = 0) -> Arr
     -------
     Array
         Scalar expected utility contribution.
+
+    Notes
+    -----
+    Expected utility averages these scores under the predicted observation
+    probabilities. Applying log-softmax to the scores would subtract the same
+    constant for all normalized predictions for a given modality and timestep.
     """
 
     util = 0.
@@ -649,7 +656,7 @@ def compute_neg_efe_policy(
     B: list[Array]
         Transition tensors.
     C: list[Array]
-        Prior preferences over observations.
+        Relative log-preference scores over observations.
     pA: list[Array] | None
         Optional posterior Dirichlet parameters for `A`. When
         `use_param_info_gain=True`, provide `pA`, `pB`, or both.
@@ -742,7 +749,7 @@ def compute_neg_efe_policy_inductive(
     B: list[Array]
         Transition tensors.
     C: list[Array]
-        Prior preferences over observations.
+        Relative log-preference scores over observations.
     pA: list[Array] | None
         Optional posterior Dirichlet parameters for `A`. When
         `use_param_info_gain=True`, provide `pA`, `pB`, or both.
@@ -849,9 +856,9 @@ def update_posterior_policies_inductive(
     B: list[Array]
         Transition models.
     C: list[Array]
-        Prior preference vectors.
+        Relative log-preference scores over observations.
     E: Array
-        Policy prior over the policy space.
+        Prior probabilities over policies.
     pA: list[Array] | None
         Optional posterior Dirichlet parameters for `A`. When
         `use_param_info_gain=True`, provide `pA`, `pB`, or both.
