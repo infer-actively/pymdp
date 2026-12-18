@@ -1,4 +1,5 @@
 import unittest
+from itertools import permutations
 from pymdp import distribution
 import numpy as np
 class TestDists(unittest.TestCase):
@@ -398,6 +399,80 @@ class TestDists(unittest.TestCase):
         self.assertIsNotNone(model.num_controls)
         self.assertEqual(model.B_action_dependencies, [[0, 1], [1]])
         self.assertEqual(model.num_controls, [2, 2])
+
+    def test_compile_model_resolves_labels_by_section(self):
+        sections = {
+            "observations": {
+                "location": {
+                    "elements": ["near", "far"],
+                    "depends_on": ["location"],
+                },
+                "move": {"depends_on": ["location"], "size": 1},
+            },
+            "controls": {"move": {"elements": ["left", "stay", "right"]}},
+            "states": {
+                "location": {
+                    "elements": ["L0", "L1", "L2", "L3"],
+                    "depends_on": ["location"],
+                    "controlled_by": ["move"],
+                },
+            },
+        }
+        for order in permutations(sections):
+            for reverse_fields in (False, True):
+                config = {
+                    section: {
+                        name: dict(reversed(tuple(entry.items())))
+                        if reverse_fields
+                        else entry
+                        for name, entry in sections[section].items()
+                    }
+                    for section in order
+                }
+                with self.subTest(order=order, reverse_fields=reverse_fields):
+                    model = distribution.compile_model(config)
+                    likelihood = model.A["location"]
+                    transition = model.B["location"]
+                    self.assertEqual(likelihood.data.shape, (2, 4))
+                    self.assertEqual(likelihood.event["location"], ["near", "far"])
+                    self.assertEqual(
+                        likelihood.batch["location"], ["L0", "L1", "L2", "L3"]
+                    )
+                    self.assertEqual(model.A["move"].data.shape, (1, 4))
+                    self.assertEqual(transition.data.shape, (4, 4, 3))
+                    self.assertEqual(
+                        transition.batch["move"], ["left", "stay", "right"]
+                    )
+                    np.testing.assert_array_equal(model.D["location"].data, [0.25] * 4)
+                    self.assertEqual(model.B_action_dependencies, [[0]])
+                    self.assertEqual(model.num_controls, [3])
+
+    def test_compile_model_rejects_control_with_state_name(self):
+        config = {
+            "observations": {"obs": {"size": 2, "depends_on": ["door"]}},
+            "controls": {"door": {"size": 3}},
+            "states": {
+                "door": {"size": 2, "depends_on": ["door"], "controlled_by": ["door"]},
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "Control 'door'.*state factor"):
+            distribution.compile_model(config)
+
+    def test_compile_model_rejects_state_without_self_dependency(self):
+        config = {
+            "observations": {"obs": {"size": 2, "depends_on": ["first"]}},
+            "controls": {"move": {"size": 2}},
+            "states": {
+                "first": {
+                    "size": 2,
+                    "depends_on": ["first"],
+                    "controlled_by": ["move"],
+                },
+                "second": {"size": 2, "depends_on": ["first"], "controlled_by": []},
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "State factor 'second'.*itself"):
+            distribution.compile_model(config)
 
     def test_tensor_shape_change_protection(self):
         """
