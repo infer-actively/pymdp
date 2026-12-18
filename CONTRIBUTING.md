@@ -121,6 +121,11 @@ The notebook hook reads the manifests in `test/notebooks/`:
 * Manifest-tested notebooks keep saved outputs but also keep canonical execution counts for output-bearing code cells so `nbval` can execute them reliably.
 * Nightly-tier notebooks still run through `nbstripout --keep-output`, but the hook restores canonical execution counts afterwards so the saved notebooks remain valid test inputs.
 
+## Test coverage
+
+The test suite exercises both the current API and the legacy NumPy backend. The terminal, XML and HTML coverage reports exclude `pymdp.legacy` because it ships for compatibility and is no longer actively maintained.
+
+To inspect coverage for a CI run, download the `pymdp-coverage-<python-version>` artifact from the Test workflow. Open `htmlcov/index.html` for the per-file report or use `coverage.xml` for automated analysis.
 
 ## Before you start coding
 
