@@ -54,6 +54,8 @@ test = [
     "mediapy>=1.2.4",
     "nbval>=0.11.0",
     "pybefit",
+    # Pyro still uses torch.jit.script, which PyTorch 2.16 removed.
+    "torch<2.16",
     "pygraphviz>=1.14",
     "pytest-cov>=7.0.0",
     "pytest>=8.4.2",
@@ -80,6 +82,8 @@ nb = [
 
 modelfit = [
     "pybefit",
+    # Pyro still uses torch.jit.script, which PyTorch 2.16 removed.
+    "torch<2.16",
     # numpyro < 0.22 trips a length assertion in eval_provenance on jax >= 0.11.1
     # (issue #447). The marker keeps uv's lock solvable for Python 3.10, which
     # numpyro 0.22 doesn't support (and jax >= 0.11.1 isn't installable there).
