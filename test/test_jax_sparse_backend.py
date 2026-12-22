@@ -11,10 +11,10 @@ import unittest
 import numpy as np
 import jax.numpy as jnp
 import jax.tree_util as jtu
-from jax import random as jr
+from jax import jit, random as jr
 
 from pymdp.inference import smoothing_ovf
-from pymdp import utils
+from pymdp import control, utils
 from pymdp.legacy.control import construct_policies
 from jax.experimental.sparse._base import JAXSparse
 
@@ -75,6 +75,40 @@ def make_model_configs(source_seed=0, num_models=4) -> Dict:
 
 
 class TestJaxSparseOperations(unittest.TestCase):
+
+    def test_sparse_B_policy_inference_matches_dense_under_jit(self):
+        """Sparse and dense `B` give the same policy posterior when jitted."""
+        num_states, num_controls = 4, 3
+        dense_B = jnp.stack(
+            [jnp.roll(0.9 * jnp.eye(num_states), u, axis=0) + 0.1 * jnp.roll(jnp.eye(num_states), u + 1, axis=0)
+             for u in range(num_controls)], axis=-1,
+        )
+        A = [0.8 * jnp.eye(num_states) + 0.2 / num_states]
+        C = [jnp.array([0.0, 0.5, 1.0, 3.0])]
+        qs = [jnp.array([0.7, 0.2, 0.1, 0.0])]
+        E = jnp.ones(num_controls**2) / num_controls**2
+        policies = control.construct_policies([num_states], [num_controls], policy_len=2)
+
+        def infer(B):
+            q_pi, neg_efe = control.update_posterior_policies(
+                policies, qs, A, B, C, E, None, None, [[0]], [[0]]
+            )
+            return q_pi, neg_efe
+
+        q_pi, neg_efe = jit(infer)([dense_B])
+        sparse_q_pi, sparse_neg_efe = jit(infer)([sparse.BCOO.fromdense(dense_B)])
+
+        # the policies must differ, otherwise the comparison is vacuous
+        self.assertGreater(float(neg_efe.max() - neg_efe.min()), 0.1)
+        np.testing.assert_allclose(sparse_neg_efe, neg_efe, atol=1e-5)
+        np.testing.assert_allclose(sparse_q_pi, q_pi, atol=1e-5)
+
+    def test_validate_normalization_accepts_sparse(self):
+        good = sparse.BCOO.fromdense(jnp.array([[0.5, 0.0], [0.5, 1.0]]))
+        utils.validate_normalization(good, axis=0)
+        utils.validate_normalization(sparse.BCOO.fromdense(jnp.array([0.5, 0.5])), axis=0)
+        with self.assertRaises(ValueError):
+            utils.validate_normalization(sparse.BCOO.fromdense(jnp.array([[0.5, 0.0], [0.5, 0.0]])), axis=0)
 
     def test_sparse_smoothing(self):
         cfg = {"source_seed": 1, "num_models": 4}
