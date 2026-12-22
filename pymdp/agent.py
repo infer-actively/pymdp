@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """Agent API for Active Inference with the modern JAX backend."""
+import itertools
 import math as pymath
 import warnings
 import jax.numpy as jnp
@@ -421,6 +422,18 @@ class Agent(Module):
 
     @property
     def unique_multiactions(self) -> Array:
+        """Multi-actions indexed by the columns of :meth:`multiaction_probabilities`.
+
+        With `sampling_mode="full"`, these are the unique first actions of the
+        policies, padded with rows of -1 up to `prod(num_controls)`. With
+        `sampling_mode="marginal"`, each control factor is selected independently,
+        so every combination of controls is listed, including combinations that no
+        policy contains.
+        """
+        if self.sampling_mode == "marginal":
+            combinations = list(itertools.product(*(range(n) for n in self.num_controls)))
+            return jnp.asarray(combinations, dtype=self.policies.policy_arr.dtype)
+
         size = pymath.prod(self.num_controls)
         return jnp.unique(self.policies.policy_arr[:, 0], axis=0, size=size, fill_value=-1)
 
@@ -931,7 +944,9 @@ class Agent(Module):
     
     def multiaction_probabilities(self, q_pi: Array) -> Array:
         """
-        Compute probabilities of unique multi-actions from the posterior over policies.
+        Compute probabilities of multi-actions from the posterior over policies.
+
+        Column `i` is the probability of `unique_multiactions[i]`.
 
         Parameters
         ----------
