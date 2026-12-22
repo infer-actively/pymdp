@@ -675,10 +675,10 @@ class Agent(Module):
         (or per-call `preprocess_fn`) to keep those paths consistent.
         """
         if self.preprocess_fn is not None:
-            return self.preprocess_fn(observations)
+            return list(self.preprocess_fn(observations))
 
         if self.categorical_obs:
-            return observations
+            return list(observations)
 
         return self.make_categorical(observations)
 
@@ -799,7 +799,7 @@ class Agent(Module):
         if preprocess_fn is None:
             o_vec = self.process_obs(observations)
         else:
-            o_vec = preprocess_fn(observations)
+            o_vec = list(preprocess_fn(observations))
 
         if not isinstance(empirical_prior, (list, tuple)):
             raise ValueError(
@@ -812,6 +812,8 @@ class Agent(Module):
 
         A = self.A
         if mask is not None:
+            # copy the list so that masking never writes into `self.A`
+            A = list(A)
             for i, m in enumerate(mask):
                 o_vec[i] = m * o_vec[i] + (1 - m) * jnp.ones_like(o_vec[i]) / self.num_obs[i]
                 A[i] = m * A[i] + (1 - m) * jnp.ones_like(A[i]) / self.num_obs[i]
