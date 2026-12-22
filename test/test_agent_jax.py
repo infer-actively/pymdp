@@ -534,6 +534,40 @@ class TestAgentJax(unittest.TestCase):
         self.assertTrue(jnp.allclose(q_pi, q_pi_from_neg_efe, atol=1e-6))
         self.assertTrue(jnp.allclose(q_pi, q_pi_from_efe, atol=1e-6))
     
+    def test_masking_preserves_caller_observations_and_model(self):
+        for obs_format in ("discrete", "categorical", "agent_callback", "call_callback"):
+            for compiled in (False, True):
+                with self.subTest(obs_format=obs_format, compiled=compiled):
+                    categorical = obs_format != "discrete"
+                    callback = lambda observations: observations
+                    agent = Agent(
+                        A=[jnp.array([[0.9, 0.1], [0.1, 0.9]])],
+                        B=[jnp.eye(2)[..., None]],
+                        categorical_obs=categorical,
+                        preprocess_fn=callback if obs_format == "agent_callback" else None,
+                    )
+                    observations = [
+                        jnp.array([[[1.0, 0.0]]]) if categorical else jnp.array([[0]])
+                    ]
+                    original_observation = observations[0]
+                    original_A = agent.A[0]
+                    kwargs = {"preprocess_fn": callback} if obs_format == "call_callback" else {}
+
+                    def infer_masked(obs):
+                        return agent.infer_states(
+                            obs, agent.D, mask=[jnp.array(0.0)], **kwargs
+                        )
+
+                    masked = (jit(infer_masked) if compiled else infer_masked)(observations)
+                    unmasked = agent.infer_states(observations, agent.D, **kwargs)
+                    np.testing.assert_allclose(masked[0], [[[0.5, 0.5]]], atol=1e-6)
+                    np.testing.assert_allclose(unmasked[0], [[[0.9, 0.1]]], atol=1e-6)
+                    self.assertIs(observations[0], original_observation)
+                    self.assertIs(agent.A[0], original_A)
+                    np.testing.assert_array_equal(
+                        agent.A[0], jnp.array([[[0.9, 0.1], [0.1, 0.9]]])
+                    )
+
     def test_multiaction_probabilities_marginal_mode_is_batched(self):
         """In marginal mode each batch element gets the outer product of its own action marginals."""
 
