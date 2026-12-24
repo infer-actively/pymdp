@@ -1,3 +1,7 @@
+import ast
+import json
+import pathlib
+import re
 import unittest
 import numpy as np
 import copy
@@ -467,8 +471,144 @@ class TestDemos(unittest.TestCase):
         # self.assertEqual(np.argmax(Qs), REWARD_LOCATION) # @NOTE: This is not always true due to stochastic samplign!!!
         self.assertEqual(Qs.shape[0], B.shape[0])
 
+    def test_legacy_notebooks_use_legacy_imports_and_valid_links(self):
+        """Ensure legacy notebooks import pymdp.legacy and avoid stale docs/Colab URLs."""
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        legacy_dir = repo_root / "examples" / "legacy"
+        notebooks = sorted(legacy_dir.glob("*.ipynb"))
+        self.assertTrue(notebooks, "Expected legacy notebooks in examples/legacy/")
+
+        md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+
+        for nb_path in notebooks:
+            nb = json.loads(nb_path.read_text(encoding="utf-8"))
+            for cell_idx, cell in enumerate(nb["cells"]):
+                source = "".join(cell.get("source", []))
+                if cell.get("cell_type") == "code":
+                    # Strip IPython magics/shell escapes before AST parsing.
+                    cleaned_lines = [
+                        line
+                        for line in source.splitlines()
+                        if not line.lstrip().startswith(("!", "%"))
+                    ]
+                    tree = ast.parse("\n".join(cleaned_lines), filename=str(nb_path))
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.Import):
+                            for alias in node.names:
+                                if alias.name == "pymdp" or (
+                                    alias.name.startswith("pymdp.")
+                                    and not alias.name.startswith("pymdp.legacy")
+                                ):
+                                    self.fail(
+                                        f"{nb_path.name} cell {cell_idx} imports {alias.name} instead of pymdp.legacy"
+                                    )
+                                self.assertNotEqual(
+                                    alias.name.split(".")[0],
+                                    "autograd",
+                                    f"{nb_path.name} cell {cell_idx} imports undeclared autograd",
+                                )
+                        elif isinstance(node, ast.ImportFrom) and node.module:
+                            if node.module == "pymdp":
+                                for alias in node.names:
+                                    self.assertEqual(
+                                        alias.name,
+                                        "legacy",
+                                        f"{nb_path.name} cell {cell_idx} imports {alias.name} from top-level pymdp",
+                                    )
+                            elif node.module.startswith("pymdp.") and not node.module.startswith(
+                                "pymdp.legacy"
+                            ):
+                                self.fail(
+                                    f"{nb_path.name} cell {cell_idx} imports from {node.module} instead of pymdp.legacy"
+                                )
+                            self.assertNotEqual(
+                                node.module.split(".")[0],
+                                "autograd",
+                                f"{nb_path.name} cell {cell_idx} imports from undeclared autograd",
+                            )
+                elif cell.get("cell_type") == "markdown":
+                    self.assertNotIn(
+                        "colab.research.google.com/github/infer-actively/pymdp/blob/main/docs/notebooks/",
+                        source,
+                        f"{nb_path.name} cell {cell_idx} has stale Colab badge URL",
+                    )
+                    self.assertNotIn(
+                        "pymdp-rtd.readthedocs.io/en/latest/notebooks/",
+                        source,
+                        f"{nb_path.name} cell {cell_idx} has stale ReadTheDocs notebook URL",
+                    )
+                    for target in md_link_re.findall(source):
+                        if target.startswith(("http://", "https://", "#")):
+                            continue
+                        rel_target = target.split("#", 1)[0]
+                        if rel_target.endswith(".ipynb"):
+                            resolved = (nb_path.parent / rel_target).resolve()
+                            self.assertTrue(
+                                resolved.exists(),
+                                f"{nb_path.name} cell {cell_idx} links to missing notebook {rel_target}",
+                            )
+
+    def test_gridworld_tutorial_2_policy_cells_accept_construct_policies(self):
+        """Regression test for NumPy scalar conversion in gridworld_tutorial_2 policy helpers."""
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        nb = json.loads(
+            (repo_root / "examples" / "legacy" / "gridworld_tutorial_2.ipynb").read_text(
+                encoding="utf-8"
+            )
+        )
+        code_sources = [
+            "".join(c.get("source", []))
+            for c in nb["cells"]
+            if c.get("cell_type") == "code"
+        ]
+        eval_src = next(s for s in code_sources if "def evaluate_policy(" in s)
+        infer_src = next(s for s in code_sources if "def infer_action(" in s)
+
+        ns = {
+            "np": np,
+            "maths": maths,
+            "utils": utils,
+            "log_stable": log_stable,
+            "KL_divergence": lambda q, p: np.sum(q * (log_stable(q) - log_stable(p))),
+        }
+        exec(eval_src, ns)
+        exec(infer_src, ns)
+
+        A = np.eye(9)
+        B = np.broadcast_to(np.eye(9)[:, :, None], (9, 9, 5)).copy()
+        C = np.zeros(9)
+        C[7] = 1.0
+        Qs = np.full(9, 1.0 / 9.0)
+        policies = control.construct_policies([9], [5], policy_len=2)
+
+        action = ns["infer_action"](Qs, A, B, C, 5, policies)
+        self.assertIn(int(action), range(5))
+
+    def test_free_energy_calculation_gradient_descent(self):
+        """Regression test for JAX autodiff gradient descent in free_energy_calculation.ipynb."""
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        nb = json.loads(
+            (
+                repo_root / "examples" / "legacy" / "free_energy_calculation.ipynb"
+            ).read_text(encoding="utf-8")
+        )
+        code_sources = [
+            "".join(c.get("source", []))
+            for c in nb["cells"]
+            if c.get("cell_type") == "code"
+        ]
+        import_src = next(s for s in code_sources if "from jax import grad" in s)
+        vfe_src = next(s for s in code_sources if "def vfe(" in s)
+        loop_src = next(s for s in code_sources if "grad_vfe_qs(" in s and "n_iter" in s)
+
+        ns = {"np": np, "maths": maths}
+        exec(import_src, ns)
+        exec(vfe_src, ns)
+        exec(loop_src, ns)
+
+        self.assertLess(ns["vfe_hist"][-1], ns["vfe_hist"][0])
+        np.testing.assert_allclose(ns["qs_hist"][-1, :].round(1), np.array([0.8, 0.2]))
 
 
-           
 if __name__ == "__main__":
     unittest.main()
