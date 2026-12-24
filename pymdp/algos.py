@@ -5,6 +5,8 @@ APIs. Public entry points include fixed-point iteration, message-passing over
 sequences, and exact single-factor scan-based HMM smoothing.
 """
 
+import warnings
+
 import jax.numpy as jnp
 import jax.tree_util as jtu
 from typing import Any, Callable, NamedTuple, Tuple
@@ -549,10 +551,26 @@ def run_online_filtering(
     A_dependencies: list[list[int]],
     num_iter: int = 1,
     tau: float = 1.0,
+    *,
+    B_dependencies: list[list[int]] | None = None,
 ) -> list[Array]:
-    """Runs online filtering (HAVE TO REPLACE WITH OVF CODE)"""
-    qs = update_marginals(get_mmp_messages, obs, A, B, prior, A_dependencies, num_iter=num_iter, tau=tau)
-    return qs 
+    """Run marginal message passing through the historical filtering name.
+
+    Use `run_mmp` for new message-passing code. For online variational
+    filtering, use `pymdp.inference.update_posterior_states` with `method="ovf"`.
+    By default each transition depends on its own state factor. Pass
+    `B_dependencies` to specify dependencies across factors.
+    """
+    warnings.warn(
+        "`run_online_filtering` runs marginal message passing. Use `run_mmp` "
+        "for message passing or `pymdp.inference.update_posterior_states` "
+        'with `method="ovf"` for online variational filtering.',
+        FutureWarning,
+        stacklevel=2,
+    )
+    if B_dependencies is None:
+        B_dependencies = [[factor] for factor in range(len(prior))]
+    return run_mmp(A, B, obs, prior, A_dependencies, B_dependencies, num_iter, tau)
 
 
 # Infer states hybrid & hybrid block
