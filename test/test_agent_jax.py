@@ -573,6 +573,48 @@ class TestAgentJax(unittest.TestCase):
         self.assertEqual(probs.shape, (batch_size, 6))
         self.assertTrue(jnp.allclose(probs, expected, atol=1e-6))
 
+    def test_restricted_marginal_support_matches_independent_sampled_actions(self):
+        agent = Agent(
+            A=[jnp.eye(2), jnp.eye(2)],
+            B=[jnp.repeat(jnp.eye(2)[..., None], 3, axis=-1) for _ in range(2)],
+            A_dependencies=[[0], [1]],
+            policies=(((0, 1),), ((2, 0),), ((2, 2),)),
+            sampling_mode="marginal",
+            batch_size=2,
+        )
+        expected_support = [[a, b] for a in range(3) for b in range(3)]
+        np.testing.assert_array_equal(agent.unique_multiactions, expected_support)
+        q_pi = jnp.array([[0.4, 0.35, 0.25], [0.1, 0.2, 0.7]])
+        probabilities = jit(lambda q: agent.multiaction_probabilities(q))(q_pi)
+        np.testing.assert_allclose(
+            probabilities,
+            [[0.14, 0.16, 0.10, 0.0, 0.0, 0.0, 0.21, 0.24, 0.15],
+             [0.02, 0.01, 0.07, 0.0, 0.0, 0.0, 0.18, 0.09, 0.63]],
+            atol=1e-6,
+        )
+        np.testing.assert_allclose(probabilities.sum(axis=-1), 1.0, atol=1e-6)
+        selected = agent.sample_action(q_pi)
+        np.testing.assert_array_equal(selected, [[2, 1], [2, 2]])
+        # The first tuple is absent from the policies but genuinely available
+        # to the existing independent marginal sampler.
+        for action in np.asarray(selected):
+            self.assertEqual(np.all(np.asarray(agent.unique_multiactions) == action, axis=-1).sum(), 1)
+
+    def test_full_support_keeps_padding_and_order(self):
+        agent = Agent(
+            A=[jnp.eye(2), jnp.eye(2)],
+            B=[jnp.repeat(jnp.eye(2)[..., None], n, axis=-1) for n in (3, 2)],
+            A_dependencies=[[0], [1]],
+            policies=(((2, 0),), ((0, 1),)),
+        )
+        np.testing.assert_array_equal(
+            agent.unique_multiactions, [[0, 1], [2, 0]] + [[-1, -1]] * 4
+        )
+        np.testing.assert_allclose(
+            agent.multiaction_probabilities(jnp.array([[0.3, 0.7]])),
+            [[0.7, 0.3, 0.0, 0.0, 0.0, 0.0]], atol=1e-6,
+        )
+
     def test_agent_validate_normalization_ok(self):
         """
         Agent should construct without errors when A and B are normalized
