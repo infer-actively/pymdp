@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.6](https://github.com/infer-actively/pymdp/compare/v1.0.5...v1.0.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **packaging:** declare SciPy as a runtime dependency ([#510](https://github.com/infer-actively/pymdp/issues/510)) ([a327f11](https://github.com/infer-actively/pymdp/commit/a327f11781336999cbcbde7c2b7df5e0d6f91820))
+
+
+### Performance
+
+* **maths:** speed up spm_MDP_G -- 49.9% faster policy evaluation ([#462](https://github.com/infer-actively/pymdp/issues/462)) ([16e8ded](https://github.com/infer-actively/pymdp/commit/16e8dedcef5b1e2333c26375e526c595241f675d))
+
+
+### Documentation
+
+* **install:** document Intel macOS setup limits ([#500](https://github.com/infer-actively/pymdp/issues/500)) ([cb5820d](https://github.com/infer-actively/pymdp/commit/cb5820d35616c4715b43b9305287f934a7e19d00))
+* mark the NumPy legacy backend as unsupported ([#498](https://github.com/infer-actively/pymdp/issues/498)) ([744bb2a](https://github.com/infer-actively/pymdp/commit/744bb2a7cc2f6251df805e8ead7f013dee3799ca))
+
 ## [1.0.5](https://github.com/infer-actively/pymdp/compare/v1.0.4...v1.0.5) (2026-11-07)
 
 
