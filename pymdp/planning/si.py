@@ -68,7 +68,9 @@ def infer_fn(agent: Any, obs: list[jnp.ndarray], qs: list[jnp.ndarray]) -> list[
     agent : Any
         Active inference agent.
     obs : list[jnp.ndarray]
-        Candidate observation(s) for each modality.
+        Integer outcome indices for each modality, with batch and time axes.
+        For agents with `categorical_obs=True` they are one-hot encoded here,
+        unless the agent has its own `preprocess_fn`, which receives the indices.
     qs : list[jnp.ndarray]
         Prior/predictive beliefs to condition on for state inference.
 
@@ -77,6 +79,9 @@ def infer_fn(agent: Any, obs: list[jnp.ndarray], qs: list[jnp.ndarray]) -> list[
     list[jnp.ndarray]
         Posterior beliefs over hidden-state factors.
     """
+    if agent.categorical_obs and agent.preprocess_fn is None:
+        obs = [nn.one_hot(o, n) for o, n in zip(obs, agent.num_obs)]
+
     agent_expanded = jtu.tree_map(lambda x: x[None, ...], agent)
     qs_post = agent_expanded.infer_states(obs, qs)
     # remove time dim from qs_post

@@ -5,6 +5,7 @@
 
 import unittest
 
+import numpy as np
 import jax.numpy as jnp
 import jax.random as jr
 import jax.tree_util as jtu
@@ -249,6 +250,94 @@ class TestSophisticatedInferenceJax(unittest.TestCase):
         cue_a_prob = float(action_marginals_vanilla[0][1])
         cue_b_prob = float(action_marginals_vanilla[0][2])
         self.assertAlmostEqual(cue_a_prob, cue_b_prob, places=6)
+
+
+class TestSICategoricalObservations(unittest.TestCase):
+    def _run_contract_search(self, agent, **overrides):
+        options = {
+            "horizon": 1,
+            "max_nodes": 64,
+            "max_branching": 5,
+            "policy_prune_threshold": 0.0,
+            "observation_prune_threshold": 0.0,
+            "entropy_stop_threshold": -1.0,
+            "prune_penalty": 1.0,
+            "gamma": 1.0,
+            "topk_obsspace": 2,
+        }
+        options.update(overrides)
+        qs = jtu.tree_map(lambda q: jnp.expand_dims(q, -2), agent.D)
+        q_pi, extras = si_policy_search(**options)(agent, qs=qs)
+        tree = jtu.tree_map(lambda value: value[0], extras["tree"])
+        return np.asarray(q_pi[0]), tree
+
+    def test_si_categorical_matches_discrete_branches_and_values(self):
+        model = {
+            "A": [jnp.array([[0.9, 0.1], [0.1, 0.9]], dtype=jnp.float32)],
+            "B": [jnp.stack((jnp.eye(2), jnp.array([[0.0, 1.0], [1.0, 0.0]])), axis=-1)],
+            "C": [jnp.array([0.0, 1.0], dtype=jnp.float32)],
+            "D": [jnp.array([0.5, 0.5], dtype=jnp.float32)],
+            "A_dependencies": [[0]],
+            "B_dependencies": [[0]],
+            "num_controls": [2],
+            "policy_len": 1,
+        }
+        discrete_q, discrete_tree = self._run_contract_search(
+            Agent(**model, categorical_obs=False), horizon=2
+        )
+        def preprocess(observations):
+            return [jnp.eye(2, dtype=jnp.float32)[outcome] for outcome in observations]
+
+        for preprocess_fn in (None, preprocess):
+            with self.subTest(custom_preprocessor=preprocess_fn is not None):
+                categorical_q, categorical_tree = self._run_contract_search(
+                    Agent(**model, categorical_obs=True, preprocess_fn=preprocess_fn), horizon=2
+                )
+                np.testing.assert_allclose(categorical_q, discrete_q, atol=1e-6)
+                for field in ("used", "policy", "observation", "children_indices"):
+                    np.testing.assert_array_equal(
+                        getattr(categorical_tree, field), getattr(discrete_tree, field)
+                    )
+                for field in ("neg_efe", "children_probs"):
+                    np.testing.assert_allclose(
+                        getattr(categorical_tree, field), getattr(discrete_tree, field), atol=1e-6
+                    )
+                for categorical_belief, discrete_belief in zip(categorical_tree.qs, discrete_tree.qs):
+                    np.testing.assert_allclose(categorical_belief, discrete_belief, atol=1e-6)
+                self.assertGreater(float(categorical_tree.neg_efe[0, 0]), 0.0)
+                for tree in (discrete_tree, categorical_tree):
+                    for policy_idx in np.asarray(tree.children_indices[0, :2]):
+                        observation_nodes = np.asarray(tree.children_indices[policy_idx, :2])
+                        self.assertTrue(np.all(observation_nodes >= 0))
+                        np.testing.assert_array_equal(tree.observation[observation_nodes, 0], [0, 1])
+                        np.testing.assert_allclose(tree.children_probs[policy_idx, :2], [0.5, 0.5])
+                        np.testing.assert_allclose(
+                            tree.qs[0][observation_nodes, 0, :],
+                            [[0.9, 0.1], [0.1, 0.9]],
+                            atol=1e-5,
+                        )
+
+    def test_si_custom_inference_receives_integer_outcomes_for_categorical_agent(self):
+        agent = Agent(
+            [jnp.array([[0.9, 0.1], [0.1, 0.9]], dtype=jnp.float32)],
+            [jnp.eye(2, dtype=jnp.float32)[..., None]],
+            C=[jnp.array([0.0, 1.0], dtype=jnp.float32)],
+            D=[jnp.array([0.5, 0.5], dtype=jnp.float32)],
+            categorical_obs=True,
+            policy_len=1,
+        )
+
+        def infer_integer_outcome(unbatched_agent, observations, prior):
+            likelihood = unbatched_agent.A[0][observations[0][0, 0]]
+            posterior = prior[0] * likelihood
+            return [posterior / jnp.sum(posterior, axis=-1, keepdims=True)]
+
+        expected_q, expected_tree = self._run_contract_search(agent)
+        actual_q, actual_tree = self._run_contract_search(agent, infer_fn=infer_integer_outcome)
+        np.testing.assert_allclose(actual_q, expected_q, atol=1e-6)
+        np.testing.assert_array_equal(actual_tree.observation, expected_tree.observation)
+        np.testing.assert_allclose(actual_tree.qs[0], expected_tree.qs[0], atol=1e-5)
+        np.testing.assert_allclose(actual_tree.neg_efe, expected_tree.neg_efe, atol=1e-6)
 
 
 if __name__ == "__main__":
