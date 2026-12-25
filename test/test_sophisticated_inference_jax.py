@@ -250,6 +250,60 @@ class TestSophisticatedInferenceJax(unittest.TestCase):
         cue_b_prob = float(action_marginals_vanilla[0][2])
         self.assertAlmostEqual(cue_a_prob, cue_b_prob, places=6)
 
+    def test_si_handles_num_policies_exceeding_max_branching(self):
+        # Issue #418: 11-node GraphEnv with default max_branching=10 used to crash
+        # inside jnp.pad with a negative pad width.
+        from pymdp.envs import GraphEnv
+        from pymdp.envs.graph_worlds import generate_connected_clusters
+
+        graph, _ = generate_connected_clusters(cluster_size=5, connections=2)
+        env = GraphEnv(graph, object_location=4, agent_location=0)
+        C = utils.list_array_zeros([a.shape[0] for a in env.A])
+        C[1] = C[1].at[1].set(10.0)
+        D = [jnp.ones(d.shape[0]) for d in env.D]
+        D[0] = D[0].at[0].set(100.0)
+        D[1] = D[1].at[4].set(100.0)
+        D = utils.list_array_norm_dist(D)
+        agent = Agent(
+            env.A,
+            env.B,
+            C,
+            D,
+            A_dependencies=env.A_dependencies,
+            B_dependencies=env.B_dependencies,
+            policy_len=1,
+        )
+        self.assertGreater(agent.policies.num_policies, 10)
+
+        qs = agent.infer_states(
+            observations=jtu.tree_map(
+                lambda x: jnp.broadcast_to(x, (agent.batch_size,) + x.shape),
+                [jnp.array([0]), jnp.array([0])],
+            ),
+            past_actions=None,
+            empirical_prior=agent.D,
+            qs_hist=None,
+        )
+        search_fn = si_policy_search(horizon=3)  # default max_branching=10
+        q_pi, extra = search_fn(agent, qs, jr.PRNGKey(0))
+
+        self.assertEqual(q_pi.shape, (agent.batch_size, agent.policies.num_policies))
+        self.assertTrue(bool(jnp.all(jnp.isfinite(q_pi))))
+
+        # Surviving root policy probabilities must map back to their original
+        # indices in agent.policies.policy_arr (not top-k order).
+        tree = extra["tree"]
+        r_idx = 0
+        child_indices = tree.children_indices[0, r_idx]
+        child_probs = tree.children_probs[0, r_idx]
+        policies_arr = agent.policies.policy_arr[:, 0, :]
+        for ci, cp in zip(child_indices.tolist(), child_probs.tolist()):
+            if ci >= 0:
+                pol = tree.policy[0, ci]
+                match = jnp.where(jnp.all(policies_arr == pol[None, :], axis=-1))[0]
+                self.assertEqual(len(match), 1)
+                self.assertAlmostEqual(float(q_pi[0, int(match[0])]), cp, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

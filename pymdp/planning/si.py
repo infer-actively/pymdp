@@ -197,9 +197,32 @@ def si_policy_search(
             _, data = lax.scan(scan_tree_search, None, (agent, tree))
             _, tree = data
 
-        # calculate q_pi from the root in a way that is jittable
-        q_pi = tree.children_probs[jnp.arange(batch_size), jax.vmap(root_idx)(tree)]
-        q_pi = q_pi[:, : agent.policies.num_policies]
+        # Map root children probabilities back to original agent.policies order
+        # when num_policies > max_branching (otherwise children already align).
+        r_indices = jax.vmap(root_idx)(tree)
+        root_child_probs = tree.children_probs[jnp.arange(batch_size), r_indices]
+        num_policies = agent.policies.num_policies
+        if num_policies <= root_child_probs.shape[-1]:
+            q_pi = root_child_probs[:, :num_policies]
+        else:
+            root_child_indices = tree.children_indices[jnp.arange(batch_size), r_indices]
+            policies_arr = agent.policies.policy_arr[:, 0, :]
+
+            def _scatter_to_policy_order(
+                child_indices: jnp.ndarray,
+                child_probs: jnp.ndarray,
+                node_policies: jnp.ndarray,
+            ) -> jnp.ndarray:
+                child_pols = node_policies[jnp.maximum(child_indices, 0)]
+                matches = jnp.all(
+                    child_pols[:, None, :] == policies_arr[None, :, :], axis=-1
+                )
+                valid = (child_indices >= 0)[:, None]
+                return jnp.where(matches & valid, child_probs[:, None], 0.0).sum(axis=0)
+
+            q_pi = jax.vmap(_scatter_to_policy_order)(
+                root_child_indices, root_child_probs, tree.policy
+            )
         return q_pi, { "tree": tree }
 
     return search_fn
@@ -918,20 +941,40 @@ def optimized_tree_search(
                 neg_efe,
             )
 
+        # Cap expanded policies to max_branching so jnp.pad in _update_node
+        # never receives a negative width when num_policies > max_branching.
+        max_b = t.children_indices.shape[-1]
+        num_policies = policies.shape[0]
+        if num_policies > max_b:
+            _, keep_idx = lax.top_k(q_pi[:, 0], max_b)
+            policies_step = policies[keep_idx, 0, :]
+            qs_next_step = jtu.tree_map(lambda x: x[keep_idx], qs_next)
+            qo_step = jtu.tree_map(lambda x: x[keep_idx], qo)
+            q_pi_step = q_pi[keep_idx]
+            neg_efe_step = neg_efe[keep_idx]
+        else:
+            policies_step = policies[:, 0, :]
+            qs_next_step = qs_next
+            qo_step = qo
+            q_pi_step = q_pi
+            neg_efe_step = neg_efe
+
         # policies is of shape (n_policies, timesteps (=1), n_actions)
         t, policy_indices = lax.scan(
-            add_policy_node, t, (policies[:, 0, :], qs_next, q_pi, neg_efe)
+            add_policy_node, t, (policies_step, qs_next_step, q_pi_step, neg_efe_step)
         )
         # jax.debug.print("q_pi: {q_pi}", q_pi=q_pi)
 
         # update parent with child indices
         t = _update_node(
-            t, idx, children_indices=policy_indices, children_probs=q_pi[:, 0]
+            t, idx, children_indices=policy_indices, children_probs=q_pi_step[:, 0]
         )
 
         # now expand observation nodes
         t, _ = lax.scan(
-            _expand_observation_nodes, t, (policy_indices, qs_next, qo, q_pi)
+            _expand_observation_nodes,
+            t,
+            (policy_indices, qs_next_step, qo_step, q_pi_step),
         )
 
         return t
