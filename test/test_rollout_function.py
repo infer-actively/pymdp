@@ -7,14 +7,15 @@ import unittest
 import warnings
 
 import numpy as np
+import jax
 import jax.numpy as jnp
 import jax.random as jr
 import jax.tree_util as jtu
-from jax import lax, vmap
+from jax import jit, lax, vmap
 
 from pymdp.agent import Agent
 from pymdp.envs import TMaze
-from pymdp.envs.env import PymdpEnv
+from pymdp.envs.env import Env, PymdpEnv
 from pymdp.envs.rollout import (
     rollout,
     default_policy_search,
@@ -149,7 +150,7 @@ class TestRolloutFunction(unittest.TestCase):
         empirical_prior = agent.D if is_sequence_method else None
 
         info_steps = []
-        for _ in range(num_steps + 1):
+        for t in range(num_steps + 1):
             keys = jr.split(rng_key, batch_size + 2)
             rng_key = keys[0]
 
@@ -178,7 +179,7 @@ class TestRolloutFunction(unittest.TestCase):
                     qs_k,
                 )
                 qs_latest = jtu.tree_map(lambda x: x[:, -1, ...], qs_k)
-                if (k == history_len) and (history_len > 1):
+                if (t < num_steps) and (k == history_len) and (history_len > 1):
                     qs_window_start = jtu.tree_map(lambda x: x[:, 0, ...], qs_k)
                     action_window_start = actions_k[:, 0, :]
                     propagate = lambda beliefs, B, act: control.compute_expected_state(
@@ -207,13 +208,6 @@ class TestRolloutFunction(unittest.TestCase):
                 qs_latest = jtu.tree_map(lambda x: x[:, -1, ...], qs_k)
                 qs = jtu.tree_map(_append_to_window, qs, qs_k)
 
-            observation_next, env_state_next = vmap(env.step)(
-                keys[2:], env_state, action_next, env_params=env_params
-            )
-            observation_hist = jtu.tree_map(_append_to_window, observation_hist, observation_next)
-            action_hist = _append_to_window(action_hist, action_next)
-            valid_steps = jnp.minimum(valid_steps + 1, history_len)
-
             if updated_agent.learn_A:
                 xtra["A"] = updated_agent.A
                 xtra["pA"] = updated_agent.pA
@@ -232,8 +226,16 @@ class TestRolloutFunction(unittest.TestCase):
 
             agent = updated_agent
             action = action_next
-            observation = observation_next
-            env_state = env_state_next
+
+            if t < num_steps:
+                observation_next, env_state_next = vmap(env.step)(
+                    keys[2:], env_state, action_next, env_params=env_params
+                )
+                observation_hist = jtu.tree_map(_append_to_window, observation_hist, observation_next)
+                action_hist = _append_to_window(action_hist, action_next)
+                valid_steps = jnp.minimum(valid_steps + 1, history_len)
+                observation = observation_next
+                env_state = env_state_next
 
         info = jtu.tree_map(lambda *xs: jnp.stack(xs, axis=1), *info_steps)
         last = {
@@ -326,23 +328,21 @@ class TestRolloutFunction(unittest.TestCase):
         step_fn = lambda k, st, act, params: env.step(k, st, act, env_params=params)
 
         key = jr.PRNGKey(10)
-        for t in range(num_steps + 1):
+        for t in range(num_steps):
             key, step_key = jr.split(key)
             step_keys = jr.split(step_key, batch_size)
             _, next_state = vmap(step_fn, in_axes=(0, 0, 0, 0))(
                 step_keys, current_state, action_series[:, t, :], env_params
             )
 
-            if t < num_steps:
-                np.testing.assert_array_equal(
-                    np.asarray(next_state[0]), np.asarray(env_state_series[:, t + 1])
-                )
-            else:
-                np.testing.assert_array_equal(
-                    np.asarray(next_state[0]), np.asarray(last["env_state"][0])
-                )
-
+            np.testing.assert_array_equal(
+                np.asarray(next_state[0]), np.asarray(env_state_series[:, t + 1])
+            )
             current_state = next_state
+
+        np.testing.assert_array_equal(
+            np.asarray(current_state[0]), np.asarray(last["env_state"][0])
+        )
 
     def test_online_learning_updates_A_during_scan(self):
         agent, env, env_params, initial = self.build_agent_env(learn_A=True, learning_mode="online")
@@ -676,9 +676,10 @@ class TestRolloutFunction(unittest.TestCase):
         A_dependencies = [[0, 1], [1, 2]]
         B_dependencies = [[0], [0, 1], [1, 2]]
         batch_size = 1
-        # `rollout()` scans for `num_steps + 1` iterations, so one environment
-        # step is sufficient to exercise the second inference pass where
-        # `past_actions` is non-None and interacting `B_dependencies` matter.
+        # `rollout()` runs `num_steps` environment transitions plus a terminal
+        # inference pass, so one environment step is sufficient to exercise the
+        # second inference pass where `past_actions` is non-None and interacting
+        # `B_dependencies` matter.
         num_steps = 1
 
         a_key, b_key, d_key = jr.split(jr.PRNGKey(606), 3)
@@ -815,6 +816,8 @@ class TestRolloutFunction(unittest.TestCase):
         np.testing.assert_allclose(np.asarray(info["pB"][0]), np.asarray(ref_info["pB"][0]), atol=1e-5)
         np.testing.assert_allclose(np.asarray(last["agent"].pA[0]), np.asarray(ref_last["agent"].pA[0]), atol=1e-5)
         np.testing.assert_allclose(np.asarray(last["agent"].pB[0]), np.asarray(ref_last["agent"].pB[0]), atol=1e-5)
+        np.testing.assert_array_equal(np.asarray(last["env_state"][0]), np.asarray(ref_last["env_state"][0]))
+        np.testing.assert_array_equal(np.asarray(last["observation"][0]), np.asarray(ref_last["observation"][0]))
 
     def test_sequence_rollout_matches_manual_window_branch_reference(self):
         for algo, seed in (("mmp", 501), ("vmp", 502)):
@@ -928,6 +931,83 @@ class TestRolloutFunction(unittest.TestCase):
 
         self.assertTrue(jnp.allclose(learned_pB, expected_pB, atol=1e-5))
         self.assertTrue(jnp.allclose(learned_B, expected_B, atol=1e-5))
+
+    def test_rollout_steps_env_num_timesteps_times_with_terminal_inference(self):
+        reset_calls = []
+        step_calls = []
+
+        class TransitionCountingEnv(Env):
+            def reset(self, key, state=None, env_params=None):
+                jax.debug.callback(lambda _: reset_calls.append(1), key)
+                init_state = jnp.array([0], dtype=jnp.int32)
+                return [init_state], [init_state]
+
+            def step(self, key, state, action, env_params=None):
+                jax.debug.callback(lambda _: step_calls.append(1), state[0])
+                next_state = state[0] + 1
+                return [next_state], [next_state]
+
+        num_states = 5
+        A = [jnp.eye(num_states, dtype=jnp.float32)]
+        shift_b = np.zeros((num_states, num_states, 1), dtype=np.float32)
+        for s in range(num_states):
+            shift_b[min(s + 1, num_states - 1), s, 0] = 1.0
+        B = [jnp.array(shift_b)]
+        D = [jnp.eye(num_states, dtype=jnp.float32)[0]]
+        pA = [A[0] * 10.0 + 0.1]
+        pB = [B[0] * 10.0 + 0.1]
+
+        for num_steps in (3, 1, 0):
+            with self.subTest(num_steps=num_steps):
+                reset_calls.clear()
+                step_calls.clear()
+                agent = Agent(
+                    A=A,
+                    B=B,
+                    D=D,
+                    pA=pA,
+                    pB=pB,
+                    num_controls=[1],
+                    batch_size=1,
+                    learn_A=True,
+                    learn_B=True,
+                    learning_mode="online",
+                )
+                rollout_fn = jit(rollout, static_argnums=[1, 2])
+                last, info = rollout_fn(agent, TransitionCountingEnv(), num_steps, jr.PRNGKey(0))
+
+                self.assertEqual(len(reset_calls), 1)
+                self.assertEqual(len(step_calls), num_steps)
+
+                expected_seq = np.arange(num_steps + 1, dtype=np.int32)
+                np.testing.assert_array_equal(np.asarray(info["env_state"][0][0, :, 0]), expected_seq)
+                np.testing.assert_array_equal(np.asarray(info["observation"][0][0, :, 0]), expected_seq)
+                self.assertEqual(info["action"].shape, (1, num_steps + 1, 1))
+                self.assertEqual(info["qs"][0].shape, (1, num_steps + 1, num_states))
+
+                # Final carry holds state/observation after `num_steps` transitions,
+                # paired with terminal beliefs, action, and online parameter updates.
+                self.assertEqual(int(last["env_state"][0][0, 0]), num_steps)
+                self.assertEqual(int(last["observation"][0][0, 0]), num_steps)
+                np.testing.assert_allclose(
+                    np.asarray(last["qs"][0][0, -1]),
+                    np.asarray(info["qs"][0][0, -1]),
+                    atol=1e-6,
+                )
+                np.testing.assert_array_equal(
+                    np.asarray(last["action"]),
+                    np.asarray(info["action"][:, -1, :]),
+                )
+
+                # Terminal inference and online learning incorporate the final observation.
+                self.assertEqual(int(np.argmax(info["qs"][0][0, -1])), num_steps)
+                pA_delta = np.asarray(last["agent"].pA[0][0]) - np.asarray(pA[0])
+                np.testing.assert_allclose(pA_delta.sum(), float(num_steps + 1), atol=1e-5)
+                self.assertGreater(pA_delta[num_steps, num_steps], 0.9)
+                pB_delta = np.asarray(last["agent"].pB[0][0]) - np.asarray(pB[0])
+                np.testing.assert_allclose(pB_delta.sum(), float(num_steps), atol=1e-5)
+                if num_steps > 0:
+                    self.assertGreater(pB_delta[num_steps, num_steps - 1, 0], 0.9)
 
 
 if __name__ == "__main__":

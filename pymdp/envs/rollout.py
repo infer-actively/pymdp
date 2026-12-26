@@ -476,6 +476,10 @@ def rollout(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Roll out an active-inference agent/environment loop for `num_timesteps`.
 
+    Executes `num_timesteps` environment transitions via `env.step` after
+    `env.reset`, followed by a terminal inference/planning pass on the final
+    observation without stepping the environment again.
+
     Parameters
     ----------
     agent : Agent
@@ -483,7 +487,7 @@ def rollout(
     env : Env
         Environment implementing `reset` and `step`.
     num_timesteps : int
-        Number of timesteps to simulate.
+        Number of environment transitions to simulate.
     rng_key : Array
         Root PRNG key; internally split per-step and per-batch.
     initial_carry : dict | None, optional
@@ -496,10 +500,14 @@ def rollout(
     Returns
     ----------
     last : dict
-        Final carry state after the final timestep.
+        Final carry state after the final transition and terminal inference pass.
     info : dict
-        Time-indexed rollout traces (actions, observations, beliefs, etc.).
+        Time-indexed rollout traces of length `num_timesteps + 1` (covering the
+        initial observation through the observation after the final transition).
     """
+
+    if num_timesteps < 0:
+        raise ValueError(f"`num_timesteps` must be >= 0, got {num_timesteps}")
 
     # get the batch_size of the agent
     batch_size = agent.batch_size
@@ -517,7 +525,17 @@ def rollout(
     if policy_search is None:
         policy_search = default_policy_search
 
-    def step_fn(carry: dict[str, Any], t: Array) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _run_inference_step(
+        carry: dict[str, Any],
+    ) -> tuple[
+        Agent,
+        Array,
+        list[Array],
+        list[Array] | None,
+        Array,
+        Array,
+        dict[str, Any],
+    ]:
         # Carry current action/observation/beliefs/state and RNG through scan.
         # We keep `qs_prev` explicitly because smoothing and transition learning
         # require temporal belief context beyond the empirical prior alone.
@@ -531,8 +549,7 @@ def rollout(
         keys = jr.split(rng_key, batch_size + 2)
         rng_key = keys[0]  # carry first key
 
-        use_fixed_window = is_sequence_method or use_smoothing_online_windows
-        if use_fixed_window:
+        if use_windowing:
             observation_hist = carry["observation_hist"]
             action_hist = carry["action_hist"]
             valid_steps = carry["valid_steps"]
@@ -542,7 +559,7 @@ def rollout(
                 (
                     updated_agent,
                     action_next,
-                    qs,
+                    _,
                     xtra,
                     qs_carry,
                     qs_latest,
@@ -560,7 +577,14 @@ def rollout(
                     policy_search,
                 )
             else:
-                updated_agent, action_next, qs, xtra, qs_carry, qs_latest = _run_smoothing_fixed_window_step(
+                (
+                    updated_agent,
+                    action_next,
+                    _,
+                    xtra,
+                    qs_carry,
+                    qs_latest,
+                ) = _run_smoothing_fixed_window_step(
                     agent,
                     qs_prev,
                     observation,
@@ -573,7 +597,14 @@ def rollout(
                 empirical_prior_next = None
         else:
             # infer next action and beliefs using the agent's inference and planning methods
-            updated_agent, action_next, qs, xtra, qs_carry, qs_latest = _run_non_window_step(
+            (
+                updated_agent,
+                action_next,
+                _,
+                xtra,
+                qs_carry,
+                qs_latest,
+            ) = _run_non_window_step(
                 agent,
                 qs_prev,
                 observation,
@@ -581,10 +612,8 @@ def rollout(
                 keys[1],
                 policy_search,
             )
+            empirical_prior_next = None
 
-        observation_next, env_state_next = vmap(env.step)(
-            keys[2:], env_state, action_next, env_params=env_params
-        )
         if updated_agent.learn_A:
             xtra["A"] = updated_agent.A
             xtra["pA"] = updated_agent.pA
@@ -592,24 +621,53 @@ def rollout(
             xtra["B"] = updated_agent.B
             xtra["pB"] = updated_agent.pB
 
-        if use_fixed_window:
-            observation_hist = carry["observation_hist"]
-            action_hist = carry["action_hist"]
-            valid_steps = carry["valid_steps"]
+        step_info = {
+            "qs": qs_latest,
+            "env_state": env_state,
+            "observation": observation,
+            "action": action_next,
+        }
+        step_info.update(xtra)  # add extra information from inference and planning
+        return (
+            updated_agent,
+            action_next,
+            qs_carry,
+            empirical_prior_next,
+            keys[2:],
+            rng_key,
+            step_info,
+        )
+
+    def step_fn(carry: dict[str, Any], t: Array) -> tuple[dict[str, Any], dict[str, Any]]:
+        (
+            updated_agent,
+            action_next,
+            qs_carry,
+            empirical_prior_next,
+            env_keys,
+            rng_key,
+            step_info,
+        ) = _run_inference_step(carry)
+
+        observation_next, env_state_next = vmap(env.step)(
+            env_keys, carry["env_state"], action_next, env_params=env_params
+        )
+
+        if use_windowing:
             (
                 observation_hist_next,
                 action_hist_next,
                 valid_steps_next,
             ) = _update_window_buffers(
-                observation_hist,
-                action_hist,
-                valid_steps,
+                carry["observation_hist"],
+                carry["action_hist"],
+                carry["valid_steps"],
                 observation_next,
                 action_next,
                 history_len,
             )
 
-            carry = {
+            next_carry = {
                 "action": action_next,
                 "observation": observation_next,
                 "observation_hist": observation_hist_next,
@@ -621,9 +679,9 @@ def rollout(
                 "rng_key": rng_key,
             }
             if is_sequence_method:
-                carry["empirical_prior"] = empirical_prior_next
+                next_carry["empirical_prior"] = empirical_prior_next
         else:
-            carry = {
+            next_carry = {
                 "action": action_next,
                 "observation": observation_next,
                 "qs": qs_carry,
@@ -632,22 +690,14 @@ def rollout(
                 "rng_key": rng_key,
             }
 
-        info = {
-            "qs": qs_latest,
-            "env_state": env_state,
-            "observation": observation,
-            "action": action_next,
-        }
-        info.update(xtra)  # add extra information from inference and planning
-
-        return carry, info
+        return next_carry, step_info
 
     # initialise first observation from environment
     keys = jr.split(rng_key, batch_size + 1)
     rng_key = keys[0]
     observation_0, env_state = vmap(env.reset)(keys[1:], env_params=env_params)
 
-    if is_sequence_method or use_smoothing_online_windows:
+    if use_windowing:
         built_carry = _init_windowed_carry(
             agent,
             observation_0,
@@ -669,13 +719,36 @@ def rollout(
         built_carry = {**built_carry, **initial_carry}
 
     initial_carry = built_carry
-    
-    # run the active inference loop for num_timesteps using lax.scan
-    last, info = lax.scan(step_fn, initial_carry, jnp.arange(num_timesteps + 1))
+
+    # Run `num_timesteps` environment transitions via scan, then one terminal
+    # inference/planning step on the final observation without stepping `env`.
+    last, scan_info = lax.scan(step_fn, initial_carry, jnp.arange(num_timesteps))
+
+    (
+        updated_agent,
+        action_last,
+        qs_carry,
+        _,
+        _,
+        rng_key,
+        terminal_info,
+    ) = _run_inference_step(last)
+
+    last = {
+        **last,
+        "action": action_last,
+        "qs": qs_carry,
+        "agent": updated_agent,
+        "rng_key": rng_key,
+    }
 
     info = jtu.tree_map(
-        lambda x: x.transpose((1, 0) + tuple(range(2, x.ndim))), info
-    )  # transpose to have timesteps as first dimension
+        lambda seq, term: jnp.concatenate(
+            [seq, jnp.expand_dims(term, axis=0)], axis=0
+        ).transpose((1, 0) + tuple(range(2, seq.ndim))),
+        scan_info,
+        terminal_info,
+    )  # transpose to have batch first and timesteps second
 
     if agent.learning_mode == "offline":
         def _format_offline_observations(x: Array) -> Array:
