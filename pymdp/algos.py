@@ -231,12 +231,18 @@ def variational_filtering_step(
         )
     
     # compute reverse conditional distribution q(z_t|z_{t+1})
+    # An unreachable state has a zero joint row, so divide that row by one.
     cond = jtu.tree_map(
-        lambda x, y, z: x * jnp.expand_dims(y, -2) / jnp.expand_dims(z, -1),
+        lambda transition, posterior, prediction: (
+            transition
+            * jnp.expand_dims(posterior, -2)
+            / jnp.expand_dims(jnp.where(prediction == 0, 1, prediction), -1)
+        ),
         Bs,
-        post, 
-        pred
+        post,
+        pred,
     )
+
 
     return post, pred, cond
 

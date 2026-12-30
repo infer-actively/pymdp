@@ -19,10 +19,41 @@ from pymdp.algos import run_factorized_fpi as fpi_jax_factorized
 from pymdp.legacy.algos import run_vanilla_fpi as fpi_numpy
 from pymdp.algos import run_mmp as mmp_jax
 from pymdp.algos import run_vmp as vmp_jax
+from pymdp.algos import update_variational_filtering, variational_filtering_step
 from pymdp.utils import random_factorized_categorical, random_A_array, random_B_array, make_A_full
 from pymdp.legacy import utils
 
 from typing import List, Dict
+
+
+def test_ovf_reverse_conditionals_are_zero_for_unreachable_states():
+    observations = [jnp.array([[[1.0, 0.0]]] * 3)]
+    likelihoods = [jnp.full((1, 2), 0.5)]
+    transitions = [
+        jnp.array([[[[1.0, 1.0], [0.0, 0.0]]], [[[0.5, 0.5], [0.5, 0.5]]]])
+    ]
+    prior = [jnp.full((1, 2), 0.5)]
+
+    _, _, conditionals = update_variational_filtering(
+        observations, likelihoods, transitions, prior, [[]]
+    )
+
+    np.testing.assert_allclose(conditionals[0][0, 0], [[0.5, 0.5], [0.0, 0.0]])
+    np.testing.assert_allclose(
+        conditionals[0][1:, 0].sum(axis=-1), jnp.ones((2, 2))
+    )
+
+
+def test_ovf_normalizes_reverse_conditionals_for_rare_states():
+    rare = 1e-24
+    transition = jnp.array([[1.0, 1.0], [rare, 3 * rare]])
+    _, predicted, conditionals = variational_filtering_step(
+        [jnp.array([0.5, 0.5])], [transition], [jnp.zeros(2)], [[0]]
+    )
+
+    np.testing.assert_allclose(predicted[0][1], 2 * rare, atol=0)
+    np.testing.assert_allclose(conditionals[0][1], [0.25, 0.75])
+
 
 def make_model_configs(source_seed=0, num_models=3) -> Dict:
     rng_keys = jr.split(jr.PRNGKey(source_seed), num_models)
