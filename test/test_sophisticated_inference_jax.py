@@ -5,6 +5,7 @@
 
 import unittest
 
+import jax.nn as jnn
 import jax.numpy as jnp
 import jax.random as jr
 import jax.tree_util as jtu
@@ -133,6 +134,36 @@ class TestSophisticatedInferenceJax(unittest.TestCase):
         qs = jtu.tree_map(lambda x: jnp.expand_dims(x, -2), agent.D)
         q_pi, _ = agent.infer_policies(qs)
         return q_pi
+
+    def test_si_policy_probabilities_exclude_padding(self):
+        states = jnp.eye(3)
+        transitions = jnp.stack(
+            [jnp.roll(states, -1, axis=0), states, jnp.roll(states, 1, axis=0)],
+            axis=-1,
+        )
+        agent = Agent(
+            [states],
+            [transitions],
+            C=[jnp.array([0.0, 0.0, 4.0])],
+            D=[jnp.array([1.0, 0.0, 0.0])],
+        )
+        qs = jtu.tree_map(lambda q: jnp.expand_dims(q, -2), agent.D)
+        _, neg_efe = agent.infer_policies(qs)
+        gamma = 0.01
+        expected = jnn.softmax(gamma * neg_efe, axis=-1)
+
+        for max_branching in (3, 10):
+            with self.subTest(max_branching=max_branching):
+                search = si_policy_search(
+                    horizon=1,
+                    max_nodes=32,
+                    max_branching=max_branching,
+                    policy_prune_threshold=0.0,
+                    entropy_stop_threshold=-1.0,
+                    gamma=gamma,
+                )
+                actual, _ = search(agent, qs=qs, rng_key=jr.PRNGKey(0))
+                self.assertTrue(jnp.allclose(actual, expected), (actual, expected))
 
     def test_si_accepts_costly_informative_cue(self):
         A, B, A_dependencies, B_dependencies, D = _build_single_cue_model()
