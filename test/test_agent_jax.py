@@ -629,6 +629,28 @@ class TestAgentJax(unittest.TestCase):
                              r"properly normalised and sum to 1"):
             _ = Agent(A_bad, B, A_dependencies=A_dependencies, B_dependencies=B_dependencies, num_controls=num_controls, pA=pA, pB=pB)
 
+    def test_jitted_constructor_retains_dynamic_normalization_guards(self):
+        @jit
+        def construct(A, B):
+            agent = Agent(A=[A], B=[B])
+            return agent.A[0], agent.B[0]
+
+        A = jnp.array([[0.9, 0.1], [0.1, 0.9]])
+        B = jnp.eye(2)[..., None]
+        actual_A, actual_B = construct(A, B)
+        np.testing.assert_array_equal(actual_A, A[None])
+        np.testing.assert_array_equal(actual_B, B[None])
+        # All invalid inputs share the compiled valid call's shapes.
+        for bad_A, bad_B in ((2 * A, B), (A, jnp.zeros_like(B)), (A, 2 * B)):
+            with self.subTest(bad_A=bad_A, bad_B=bad_B):
+                with self.assertRaisesRegex(Exception, "sum to zero|sum to 1"):
+                    jtu.tree_map(lambda x: x.block_until_ready(), construct(bad_A, bad_B))
+
+        gradient = grad(
+            lambda logits: construct(nn.softmax(logits, axis=0), B)[0][0, 0, 0]
+        )(jnp.log(A))
+        np.testing.assert_allclose(gradient, [[0.09, 0.0], [-0.09, 0.0]], atol=1e-6)
+
     def test_agent_validate_normalization_raises_on_bad_B(self):
         """
         If B is zero-filled (or otherwise unnormalized) along its state axis (axis=1 after broadcasting),

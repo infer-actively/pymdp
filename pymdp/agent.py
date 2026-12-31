@@ -1239,7 +1239,7 @@ class Agent(Module):
             ), f"Please input an `A_dependencies` whose {m}-th indices correspond to the hidden state factors that line up with lagging dimensions of A[{m}]..."
             
             # validate A tensor is normalised
-            utils.validate_normalization(self.A[m], axis=1, tensor_name=f"A[{m}]")
+            self.A[m] = utils.validate_normalization(self.A[m], axis=1, tensor_name=f"A[{m}]")
             
             if self.pA is not None:
                 assert (
@@ -1257,7 +1257,7 @@ class Agent(Module):
             ), f"Please input a `B_dependencies` whose {f}-th indices pick out the hidden state factors that line up with the all-but-final lagging dimensions of B[{f}]..."
             
             # validate B tensor is normalised
-            utils.validate_normalization(self.B[f], axis=1, tensor_name=f"B[{f}]")
+            self.B[f] = utils.validate_normalization(self.B[f], axis=1, tensor_name=f"B[{f}]")
             
             if self.pB is not None:
                 assert (
