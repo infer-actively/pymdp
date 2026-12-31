@@ -138,5 +138,8 @@ precision = 2
 show_missing = true
 skip_covered = false
 
+[tool.coverage.html]
+title = "pymdp coverage (excludes pymdp.legacy)"
+
 [tool.uv.sources]
 pybefit = { git = "https://github.com/dimarkov/pybefit.git" }
