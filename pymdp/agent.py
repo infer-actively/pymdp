@@ -587,6 +587,12 @@ class Agent(Module):
                 # Exact backward smoothing from online filtering history for single-factor HMMs.
                 smoothing_fn = inference.smoothing_exact
             marginal_beliefs, joint_beliefs = _smooth_or_fallback(smoothing_fn)
+            # `beliefs_B` can start before the observations (one-frame windows pass
+            # the previous and the current belief). A only uses the aligned part.
+            if T != beliefs_A[0].shape[1]:
+                marginal_beliefs = jtu.tree_map(
+                    lambda x: x[:, -beliefs_A[0].shape[1]:], marginal_beliefs
+                )
         else:
             # Non-OVF: keep existing behavior (use filtered marginals and build joints from t and t-1)
             marginal_beliefs = beliefs_A
@@ -863,11 +869,13 @@ class Agent(Module):
         -------
         pred: list[Array]
             Predicted prior over hidden states for the next inference step.
-            For sequence methods (`mmp`, `vmp`), this returns `self.D` to preserve sequence-inference semantics.
+            For sequence methods (`mmp`, `vmp`) with windows longer than one frame, this
+            returns `self.D` to preserve sequence-inference semantics.
         """
         # this computation of the predictive prior is correct only for fully factorised Bs.
-        if self.inference_algo in inference.SEQUENCE_METHODS:
-            # in the case of the 'mmp' or 'vmp' we have to use D as prior parameter for infer states
+        if self.inference_algo in inference.SEQUENCE_METHODS and self.inference_horizon != 1:
+            # in the case of the 'mmp' or 'vmp' we have to use D as prior parameter for infer states,
+            # unless the window has one frame: then the prior is the propagated posterior
             pred = self.D
         else:
             qs_last = jtu.tree_map( lambda x: x[:, -1], qs)
