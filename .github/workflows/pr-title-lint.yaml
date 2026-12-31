@@ -6,7 +6,7 @@ name: PR Title Lint
 # and to write CHANGELOG.md.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 # Read-only: the action only needs to look at PR metadata.
