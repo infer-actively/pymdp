@@ -284,8 +284,10 @@ def update_posterior_states(A, obs, prior=None, **kwargs):
     Update marginal posterior over hidden states using mean-field fixed point iteration 
     FPI or Fixed point iteration. 
 
-    See the following links for details:
-    http://www.cs.cmu.edu/~guestrin/Class/10708/recitations/r9/VI-view.pdf, slides 13- 18, and http://citeseerx.ist.psu.edu/viewdoc/download?doi=10.1.1.137.221&rep=rep1&type=pdf, slides 24 - 38.
+    See slides 13 to 18 of the Carnegie Mellon variational inference notes
+    (https://www.cs.cmu.edu/~guestrin/Class/10708/recitations/r9/VI-view.pdf).
+    See also slides 24 to 38 of Tommi S. Jaakkola's variational approximation
+    tutorial (https://people.csail.mit.edu/tommi/papers/Jaa-nips00-tutorial.pdf).
     
     Parameters
     ----------
@@ -326,8 +328,10 @@ def update_posterior_states_factorized(A, obs, num_obs, num_states, mb_dict, pri
     Update marginal posterior over hidden states using mean-field fixed point iteration 
     FPI or Fixed point iteration. This version identifies the Markov blanket of each factor using `A_factor_list`
 
-    See the following links for details:
-    http://www.cs.cmu.edu/~guestrin/Class/10708/recitations/r9/VI-view.pdf, slides 13- 18, and http://citeseerx.ist.psu.edu/viewdoc/download?doi=10.1.1.137.221&rep=rep1&type=pdf, slides 24 - 38.
+    See slides 13 to 18 of the Carnegie Mellon variational inference notes
+    (https://www.cs.cmu.edu/~guestrin/Class/10708/recitations/r9/VI-view.pdf).
+    See also slides 24 to 38 of Tommi S. Jaakkola's variational approximation
+    tutorial (https://people.csail.mit.edu/tommi/papers/Jaa-nips00-tutorial.pdf).
     
     Parameters
     ----------
