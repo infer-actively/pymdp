@@ -39,9 +39,10 @@ class Agent(Module):
 
     Preference inputs
     -----------------
-    Supply `C` as one array of relative log-preference scores per observation
-    modality. Higher scores indicate more preferred outcomes. Scores can be
-    negative, zero, or positive. Supply `E` as probabilities over policies.
+    - `C`: Prior preferences over observations, expressed as unnormalized log
+      probabilities, one array per observation modality. Higher values indicate
+      more preferred outcomes. Values can be negative, zero, or positive.
+    - `E`: Prior probabilities over policies.
 
     Observation Formats
     -------------------
