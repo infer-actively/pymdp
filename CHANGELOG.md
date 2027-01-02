@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.7](https://github.com/infer-actively/pymdp/compare/v1.0.6...v1.0.7) (2027-01-02)
+
+
+### Bug Fixes
+
+* **inference:** restore the historical MMP wrapper ([#507](https://github.com/infer-actively/pymdp/issues/507)) ([cef7aab](https://github.com/infer-actively/pymdp/commit/cef7aabc0545c7606c1582753fb361f96c9c758f))
+
+
+### Documentation
+
+* clarify the legacy backend exclusion in coverage reports ([#508](https://github.com/infer-actively/pymdp/issues/508)) ([53cd278](https://github.com/infer-actively/pymdp/commit/53cd278c958215f563b80da1476904b38f135393))
+* **control:** clarify observation preference scores ([#506](https://github.com/infer-actively/pymdp/issues/506)) ([b61eb40](https://github.com/infer-actively/pymdp/commit/b61eb40b5c1fad5b4bfe08e6c911e13e4c2aeaec))
+* repair legacy inference reference links ([#502](https://github.com/infer-actively/pymdp/issues/502)) ([e48076d](https://github.com/infer-actively/pymdp/commit/e48076d6fbbd0510f3a78aee2c90f31e9f8b313d))
+
 ## [1.0.6](https://github.com/infer-actively/pymdp/compare/v1.0.5...v1.0.6) (2026-12-31)
 
 
