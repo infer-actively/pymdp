@@ -1,6 +1,6 @@
 import numpy as np
 from pymdp.utils import norm_dist
-from typing import Any, Iterator, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 
 class Distribution:
@@ -318,6 +318,25 @@ class Model(dict):
         raise AttributeError("Model only supports attributes A,B,C,D,H, B_action_dependencies, and num_controls")
 
 
+def _modality_labels(modalities: dict[str, Any]) -> dict[str, list[Any]]:
+    labels = {}
+    for name, description in modalities.items():
+        if "elements" in description:
+            labels[name] = list(description["elements"])
+        elif "size" in description:
+            labels[name] = list(range(description["size"]))
+        else:
+            raise ValueError(f"Modality {name!r} has no elements or size")
+    return labels
+
+
+def _check_unique(entry: str, field: str, names: Iterable[str]) -> None:
+    """Raise a ValueError if a field of an entry repeats a name."""
+    names = list(names)
+    if len(names) != len(set(names)):
+        raise ValueError(f"{entry} has duplicate names in {field!r}: {names}")
+
+
 def compile_model(config: dict[str, Any]) -> Model:
     """Compile a model from a config.
 
@@ -336,7 +355,11 @@ def compile_model(config: dict[str, Any]) -> Model:
     field indicating the named elements or the size of the integer array.
     In the case of an observation the `depends_on` field needs to be present to
     indicate what state factor links to this observation. In the case of states
-    the `depends_on` and `controlled_by` fields are needed.
+    the `depends_on` and `controlled_by` fields are needed. Each state must list
+    itself in `depends_on`. A name can occur only once in each `depends_on` and
+    `controlled_by` field.
+    Observation names can match state or control names. Controls used by a
+    transition must have names distinct from state factors.
     ---
     example config:
     { "observations": {
@@ -363,101 +386,61 @@ def compile_model(config: dict[str, Any]) -> Model:
         },
     }}
     """
-    # these are needed to get the ordering of the dimensions correct for pymdp
-    state_dependencies = dict()
-    control_dependencies = dict()
-    likelihood_dependencies = dict()
-    transition_events = dict()
-    likelihood_events = dict()
-    labels = dict()
-    shape = dict()
-    for mod in config:
-        for k, v in config[mod].items():
-            for keyword in v:
-                match keyword:
-                    case "elements":
-                        shape[k] = len(v[keyword])
-                        labels[k] = [name for name in v[keyword]]
-                    case "size":
-                        shape[k] = v[keyword]
-                        labels[k] = list(range(v[keyword]))
-                    case "depends_on":
-                        if mod == "states":
-                            state_dependencies[k] = [
-                                name for name in v[keyword]
-                            ]
-                            if k in v[keyword]:
-                                transition_events[k] = labels[k]
-                        else:
-                            likelihood_dependencies[k] = [
-                                name for name in v[keyword]
-                            ]
-                            likelihood_events[k] = labels[k]
-                    case "controlled_by":
-                        control_dependencies[k] = [name for name in v[keyword]]
-
-    transitions = []
-    for event, description in transition_events.items():
-        arr_shape = [len(description)]
-        batch_descr = dict()
-        event_descr = {event: description}
-        for dep in state_dependencies[event]:
-            arr_shape.append(shape[dep])
-            batch_descr[dep] = labels[dep]
-        for dep in control_dependencies[event]:
-            arr_shape.append(shape[dep])
-            batch_descr[dep] = labels[dep]
-        arr = np.zeros(arr_shape)
-        transitions.append(Distribution(event_descr, batch_descr, arr))
-
-    priors = []
-    for event, description in transition_events.items():
-        arr_shape = [len(description)]
-        arr = np.ones(arr_shape) / len(description)
-        event_descr = {event: description}
-        priors.append(Distribution(event_descr, data=arr))
+    observations = {
+        name: description
+        for name, description in config.get("observations", {}).items()
+        if "depends_on" in description
+    }
+    states = config["states"]
+    observation_labels = _modality_labels(observations)
+    state_labels = _modality_labels(states)
+    control_labels = _modality_labels(config["controls"])
+    control_indices = {name: index for index, name in enumerate(control_labels)}
 
     likelihoods = []
-    for event, description in likelihood_events.items():
-        arr_shape = [len(description)]
-        batch_descr = dict()
-        event_descr = {event: description}
-        for dep in likelihood_dependencies[event]:
-            arr_shape.append(shape[dep])
-            batch_descr[dep] = labels[dep]
-        arr = np.zeros(arr_shape)
-        likelihoods.append(Distribution(event_descr, batch_descr, arr))
-
     preferred_observations = []
-    for event, description in likelihood_events.items():
-        arr_shape = [len(description)]
-        arr = np.zeros(arr_shape)
-        event_descr = {event: description}
-        preferred_observations.append(Distribution(event_descr, data=arr))
+    for name, description in observations.items():
+        dependencies = description["depends_on"]
+        _check_unique(f"Observation {name!r}", "depends_on", dependencies)
+        event = {name: observation_labels[name]}
+        batch = {dependency: state_labels[dependency] for dependency in dependencies}
+        likelihoods.append(Distribution(event, batch))
+        preferred_observations.append(Distribution(event.copy()))
 
+    action_dependencies = []
+    transitions = []
+    priors = []
     preferred_states = []
-    for event, description in transition_events.items():
-        arr_shape = [len(description)]
-        arr = np.ones(arr_shape) / len(description)
-        event_descr = {event: description}
-        preferred_states.append(Distribution(event_descr, data=arr))
+    for name, description in states.items():
+        dependencies = description.get("depends_on", ())
+        if name not in dependencies:
+            raise ValueError(f"State factor {name!r} must depend on itself")
+        controls = description["controlled_by"]
+        _check_unique(f"State factor {name!r}", "depends_on", dependencies)
+        _check_unique(f"State factor {name!r}", "controlled_by", controls)
+        batch = {dependency: state_labels[dependency] for dependency in dependencies}
+        for control in controls:
+            # get_dependencies identifies state factors by axis name.
+            if control in state_labels:
+                raise ValueError(f"Control {control!r} also names a state factor")
+            batch[control] = control_labels[control]
 
-    B_action_dependencies = [
-        [list(config["controls"].keys()).index(i) for i in s["controlled_by"]] 
-        for s in config["states"].values()
-    ]
-
-    num_controls = []
-    for c in config["controls"].values():
-        if "elements" in c:
-            num_controls.append(len(c["elements"]))
-        elif "size" in c:
-            num_controls.append(int(c["size"]))
-        else:
-            raise ValueError(f"Control {c} has no elements or size")
+        labels = state_labels[name]
+        event = {name: labels}
+        uniform = np.ones(len(labels)) / len(labels)
+        transitions.append(Distribution(event, batch))
+        priors.append(Distribution(event.copy(), data=uniform))
+        preferred_states.append(Distribution(event.copy(), data=uniform.copy()))
+        action_dependencies.append([control_indices[control] for control in controls])
 
     return Model(
-        likelihoods, transitions, preferred_observations, priors, preferred_states, B_action_dependencies, num_controls
+        likelihoods,
+        transitions,
+        preferred_observations,
+        priors,
+        preferred_states,
+        action_dependencies,
+        [len(labels) for labels in control_labels.values()],
     )
 
 
