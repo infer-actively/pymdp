@@ -37,6 +37,13 @@ class Agent(Module):
     This represents one timestep of an active inference process. Wrapping this step in a loop with an `Env()` class that returns
     observations and takes actions as inputs, would entail a dynamic agent-environment interaction.
 
+    Preference inputs
+    -----------------
+    - `C`: Prior preferences over observations, expressed as unnormalized log
+      probabilities, one array per observation modality. Higher values indicate
+      more preferred outcomes. Values can be negative, zero, or positive.
+    - `E`: Prior probabilities over policies.
+
     Observation Formats
     -------------------
     Observations can be provided in two formats:
