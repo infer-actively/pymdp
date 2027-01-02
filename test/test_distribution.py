@@ -474,6 +474,31 @@ class TestDists(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "State factor 'second'.*itself"):
             distribution.compile_model(config)
 
+    def test_compile_model_rejects_duplicate_names(self):
+        cases = [
+            ("observations", "obs", "depends_on", ["door", "door"]),
+            ("states", "door", "depends_on", ["door", "door"]),
+            ("states", "door", "controlled_by", ["move", "move"]),
+        ]
+        for section, name, field, names in cases:
+            config = {
+                "observations": {"obs": {"size": 2, "depends_on": ["door"]}},
+                "controls": {"move": {"size": 2}},
+                "states": {
+                    "door": {
+                        "size": 3,
+                        "depends_on": ["door"],
+                        "controlled_by": ["move"],
+                    },
+                },
+            }
+            config[section][name][field] = names
+            with self.subTest(section=section, field=field):
+                with self.assertRaisesRegex(
+                    ValueError, f"'{name}' has duplicate names in '{field}'"
+                ):
+                    distribution.compile_model(config)
+
     def test_tensor_shape_change_protection(self):
         """
         Test that directly setting a tensor with a different shape

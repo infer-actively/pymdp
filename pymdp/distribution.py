@@ -1,6 +1,6 @@
 import numpy as np
 from pymdp.utils import norm_dist
-from typing import Any, Iterator, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 
 class Distribution:
@@ -330,6 +330,13 @@ def _modality_labels(modalities: dict[str, Any]) -> dict[str, list[Any]]:
     return labels
 
 
+def _check_unique(entry: str, field: str, names: Iterable[str]) -> None:
+    """Raise a ValueError if a field of an entry repeats a name."""
+    names = list(names)
+    if len(names) != len(set(names)):
+        raise ValueError(f"{entry} has duplicate names in {field!r}: {names}")
+
+
 def compile_model(config: dict[str, Any]) -> Model:
     """Compile a model from a config.
 
@@ -349,7 +356,8 @@ def compile_model(config: dict[str, Any]) -> Model:
     In the case of an observation the `depends_on` field needs to be present to
     indicate what state factor links to this observation. In the case of states
     the `depends_on` and `controlled_by` fields are needed. Each state must list
-    itself in `depends_on`.
+    itself in `depends_on`. A name can occur only once in each `depends_on` and
+    `controlled_by` field.
     Observation names can match state or control names. Controls used by a
     transition must have names distinct from state factors.
     ---
@@ -392,11 +400,10 @@ def compile_model(config: dict[str, Any]) -> Model:
     likelihoods = []
     preferred_observations = []
     for name, description in observations.items():
+        dependencies = description["depends_on"]
+        _check_unique(f"Observation {name!r}", "depends_on", dependencies)
         event = {name: observation_labels[name]}
-        batch = {
-            dependency: state_labels[dependency]
-            for dependency in description["depends_on"]
-        }
+        batch = {dependency: state_labels[dependency] for dependency in dependencies}
         likelihoods.append(Distribution(event, batch))
         preferred_observations.append(Distribution(event.copy()))
 
@@ -409,6 +416,8 @@ def compile_model(config: dict[str, Any]) -> Model:
         if name not in dependencies:
             raise ValueError(f"State factor {name!r} must depend on itself")
         controls = description["controlled_by"]
+        _check_unique(f"State factor {name!r}", "depends_on", dependencies)
+        _check_unique(f"State factor {name!r}", "controlled_by", controls)
         batch = {dependency: state_labels[dependency] for dependency in dependencies}
         for control in controls:
             # get_dependencies identifies state factors by axis name.
