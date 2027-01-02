@@ -113,6 +113,15 @@ def get_marginals(q_pi: Array, policies: Array, num_controls: Sequence[int]) -> 
     
     return action_marginals
 
+def _argmax_with_tie_breaking(probabilities: Array, rng_key: Array | None) -> Array:
+    """Select a maximum, using the legacy tolerance for ties when keyed."""
+    if rng_key is None:
+        return jnp.argmax(probabilities)
+
+    tied = probabilities >= jnp.max(probabilities) - 1e-8
+    return jr.categorical(rng_key, jnp.where(tied, 0.0, -jnp.inf))
+
+
 def sample_action(
     policies: Array,
     num_controls: Sequence[int],
@@ -133,13 +142,15 @@ def sample_action(
     num_controls: Sequence[int]
         Dimensionalities of each control state factor.
     action_selection: string, default "deterministic"
-        String indicating whether whether the selected action is chosen as the maximum of the posterior over actions,
-        or whether it's sampled from the posterior marginal over actions
+        Deterministic selection takes the maximum marginal probability per
+        factor. Stochastic selection samples from each marginal.
     alpha: float, default 16.0
         Action selection precision -- the inverse temperature of the softmax that is used to scale the 
         action marginals before sampling. This is only used if `action_selection` is `"stochastic"`.
     rng_key: Array | None, optional
-        PRNG key required when `action_selection='stochastic'`.
+        Required for stochastic selection. In deterministic mode, a key
+        selects uniformly among probabilities within 1e-8 of the maximum.
+        Without a key, the first maximum is selected.
 
     Returns
     ----------
@@ -150,7 +161,15 @@ def sample_action(
     marginal = get_marginals(q_pi, policies, num_controls)
     
     if action_selection == 'deterministic':
-        selected_policy = jtu.tree_map(lambda x: jnp.argmax(x, -1), marginal)
+        keys = (
+            jr.split(rng_key, len(marginal))
+            if rng_key is not None
+            else [None] * len(marginal)
+        )
+        selected_policy = [
+            _argmax_with_tie_breaking(probabilities, key)
+            for probabilities, key in zip(marginal, keys)
+        ]
     elif action_selection == 'stochastic':
         if rng_key is None:
             raise ValueError("rng_key is required for stochastic action selection")
@@ -187,7 +206,9 @@ def sample_policy(
     alpha : float, default=16.0
         Precision (inverse temperature) used for stochastic sampling.
     rng_key : Array | None, optional
-        PRNG key required for `action_selection='stochastic'`.
+        Required for stochastic selection. In deterministic mode, a key
+        selects uniformly among policies within 1e-8 of the maximum probability.
+        Without a key, the first maximum is selected.
 
     Returns
     -------
@@ -196,7 +217,7 @@ def sample_policy(
     """
 
     if action_selection == "deterministic":
-        policy_idx = jnp.argmax(q_pi)
+        policy_idx = _argmax_with_tie_breaking(q_pi, rng_key)
     elif action_selection == "stochastic":
         log_p_policies = log_stable(q_pi) * alpha
         policy_idx = jr.categorical(rng_key, log_p_policies)
