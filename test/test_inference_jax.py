@@ -11,6 +11,7 @@ import numpy as np
 import jax
 from jax import numpy as jnp, random as jr
 
+from pymdp.algos import run_mmp, run_online_filtering
 from pymdp.algos import run_vanilla_fpi as fpi_jax
 from pymdp.utils import random_factorized_categorical, random_A_array
 
@@ -38,6 +39,25 @@ def _fpi_jax_float64(A, obs, prior, **kwargs):
         return fpi_jax([as64(a) for a in A], obs, [as64(p) for p in prior], **kwargs)
 
 class TestInferenceJax(unittest.TestCase):
+
+    def test_historical_online_filtering_passes_transition_dependencies_to_mmp(self):
+        A = [jnp.array([[0.85, 0.15], [0.15, 0.85]])]
+        obs = [jnp.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])]
+        prior = [jnp.array([0.35, 0.65]), jnp.array([0.7, 0.3])]
+        B = [
+            jnp.broadcast_to(jnp.array([[0.8, 0.1], [0.2, 0.9]]), (2, 2, 2)),
+            jnp.broadcast_to(jnp.array([[0.3, 0.8], [0.7, 0.2]]), (2, 2, 2)),
+        ]
+        args = (A, B, obs, prior, [[0]])
+
+        for dependencies in (None, [[1], [0]]):
+            with self.subTest(B_dependencies=dependencies):
+                kwargs = {"B_dependencies": dependencies} if dependencies is not None else {}
+                with self.assertWarnsRegex(FutureWarning, 'run_mmp.*method="ovf"'):
+                    result = run_online_filtering(*args, 2, 0.6, **kwargs)
+                expected = run_mmp(*args, dependencies or [[0], [1]], 2, 0.6)
+                for actual_factor, expected_factor in zip(result, expected):
+                    np.testing.assert_allclose(actual_factor, expected_factor)
 
     def test_fixed_point_iteration_singlestate_singleobs(self):
         """
